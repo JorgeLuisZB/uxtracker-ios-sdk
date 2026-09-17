@@ -1,0 +1,248 @@
+import XCTest
+@testable import UxTrackerSDK
+
+final class TrackerCoreTests: XCTestCase {
+    private let clock = FakeClock()
+    private lazy var runner = ManualRunner(clock: clock)
+    private let store = InMemoryStore()
+    private let queue = InMemoryEventQueue()
+    private let transport = FakeTransport()
+    /// Offline unless a test is about sending, so queued events stay inspectable.
+    private let context = FakeContextProvider(online: false)
+    private let logger = RecordingLogger()
+
+    private func core(_ config: UxTrackerConfig? = nil) -> TrackerCore {
+        let config = config ?? UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: 100)
+        let uploader = Uploader(batchURL: URL(string: "https://ingest.test/v1/batch")!, writeKey: config.writeKey,
+                                library: LibraryInfo(name: "uxtracker-ios", version: "t", core: nil), queue: queue,
+                                transport: transport, contextProvider: context, clock: clock, runner: runner, logger: logger)
+        return TrackerCore(config: config, state: TrackerState(store: store), queue: queue, uploader: uploader,
+                           contextProvider: context, stateRunner: runner, uploadRunner: runner, logger: logger)
+    }
+
+    private func config(lifecycle: Bool = false, flushAt: Int = 100, maxQueue: Int = 10_000, sessionTimeout: Int = 1_800, optOutByDefault: Bool = false) -> UxTrackerConfig {
+        UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: flushAt, maxQueueSize: maxQueue,
+                        sessionTimeoutSeconds: sessionTimeout, trackAppLifecycle: lifecycle, optOutByDefault: optOutByDefault)
+    }
+
+    private func queued() -> [[String: Any]] { queue.peek(limit: 1_000).compactMap { Json.object($0.json) } }
+    private func names() -> [String] { queued().map { ($0["type"] as? String) == "track" ? $0["name"] as! String : $0["type"] as! String } }
+
+    func testFirstLaunchSendsInstalledAndOpened() {
+        core(config(lifecycle: true)).start(appInForeground: true, at: clock.now)
+        XCTAssertEqual(names(), ["$app_installed", "$app_opened"])
+        XCTAssertEqual((queued()[1]["properties"] as? [String: Any])?["from_background"] as? Bool, false)
+    }
+
+    func testAnUpdatedAppSendsUpdatedWithPreviousVersion() {
+        core(config(lifecycle: true)).start(appInForeground: false, at: clock.now)
+        queue.clear()
+        context.version = AppVersion(version: "1.1.0", build: "2")
+        core(config(lifecycle: true)).start(appInForeground: false, at: clock.now)
+
+        let updated = queued().first!
+        XCTAssertEqual(updated["name"] as? String, "$app_updated")
+        XCTAssertEqual((updated["properties"] as? [String: Any])?["previous_version"] as? String, "1.0.0")
+    }
+
+    func testTrackBuildsASpecEvent() {
+        let core = core(config())
+        core.start(appInForeground: false, at: clock.now)
+        core.register(["plan": "free", "app_theme": "dark"])
+        core.track("Menu day selected", properties: ["day": "monday", "plan": "pro"], at: clock.now)
+
+        let event = queued().first!
+        XCTAssertEqual(event["type"] as? String, "track")
+        XCTAssertEqual((event["event_id"] as? String)?.count, 36)
+        XCTAssertEqual(event["event_id"] as? String, (event["event_id"] as? String)?.lowercased())
+        XCTAssertEqual(event["distinct_id"] as? String, core.distinctId)
+        XCTAssertTrue((event["timestamp"] as? String)?.hasSuffix("Z") == true)
+        let properties = event["properties"] as? [String: Any]
+        XCTAssertEqual(properties?["plan"] as? String, "pro")
+        XCTAssertEqual(properties?["app_theme"] as? String, "dark")
+    }
+
+    func testIdentifyLinksTheAnonymousIdOnceAndSwitchingUsersOmitsIt() {
+        let core = core(config())
+        core.start(appInForeground: false, at: clock.now)
+        let anonymous = core.distinctId
+
+        core.identify("user_1", traits: ["plan": "premium"], at: clock.now)
+        core.track("After", properties: nil, at: clock.now)
+        core.identify("user_1", traits: nil, at: clock.now)
+        core.identify("user_2", traits: nil, at: clock.now)
+
+        let events = queued()
+        XCTAssertEqual(names(), ["identify", "After", "identify"])
+        XCTAssertEqual(events[0]["distinct_id"] as? String, "user_1")
+        XCTAssertEqual(events[0]["anonymous_id"] as? String, anonymous)
+        XCTAssertEqual((events[0]["traits"] as? [String: Any])?["plan"] as? String, "premium")
+        XCTAssertEqual(events[1]["distinct_id"] as? String, "user_1")
+        XCTAssertNil(events[2]["anonymous_id"])
+        XCTAssertEqual(core.distinctId, "user_2")
+    }
+
+    func testResetStartsANewAnonymousIdentityAndSession() {
+        let core = core(config())
+        core.start(appInForeground: false, at: clock.now)
+        core.identify("user_1", traits: nil, at: clock.now)
+        core.register(["plan": "pro"])
+        core.group(type: "clinic", key: "c1", traits: nil, at: clock.now)
+        core.track("Before", properties: nil, at: clock.now)
+        let before = queued().last!
+
+        core.reset(at: clock.now)
+        core.track("After", properties: nil, at: clock.now)
+        let after = queued().last!
+
+        XCTAssertNotEqual(before["distinct_id"] as? String, after["distinct_id"] as? String)
+        XCTAssertNotEqual(before["session_id"] as? String, after["session_id"] as? String)
+        XCTAssertNil((after["properties"] as? [String: Any])?["plan"])
+        XCTAssertNil(after["groups"])
+        XCTAssertEqual(before["distinct_id"] as? String, "user_1")
+    }
+
+    func testGroupsAreAttachedToLaterTrackEvents() {
+        let core = core(config())
+        core.start(appInForeground: false, at: clock.now)
+        core.group(type: "clinic", key: "clinic_417", traits: ["name": "Centro"], at: clock.now)
+        core.track("Viewed", properties: nil, at: clock.now)
+        core.unsetGroup("clinic")
+        core.track("Viewed again", properties: nil, at: clock.now)
+        core.group(type: "Clinic", key: "bad", traits: nil, at: clock.now)
+
+        let events = queued()
+        XCTAssertEqual(events.count, 3)
+        XCTAssertEqual(events[0]["group_type"] as? String, "clinic")
+        XCTAssertEqual((events[1]["groups"] as? [String: Any])?["clinic"] as? String, "clinic_417")
+        XCTAssertNil(events[2]["groups"])
+    }
+
+    func testANewSessionStartsAfterTheTimeoutInBackground() {
+        let core = core(config(sessionTimeout: 60))
+        core.start(appInForeground: true, at: clock.now)
+        core.track("A", properties: nil, at: clock.now)
+        core.onBackground(at: clock.now)
+        clock.now += 30_000
+        core.onForeground(at: clock.now, fromBackground: true)
+        core.track("B", properties: nil, at: clock.now)
+        clock.now += 1_000
+        core.onBackground(at: clock.now)
+        clock.now += 61_000
+        core.onForeground(at: clock.now, fromBackground: true)
+        core.track("C", properties: nil, at: clock.now)
+
+        let sessions = queued().map { $0["session_id"] as! String }
+        XCTAssertEqual(sessions[0], sessions[1])
+        XCTAssertNotEqual(sessions[1], sessions[2])
+    }
+
+    func testARelaunchWithinTheTimeoutKeepsTheSession() {
+        let first = core(config())
+        first.start(appInForeground: true, at: clock.now)
+        first.track("A", properties: nil, at: clock.now)
+        first.onBackground(at: clock.now)
+        clock.now += 10_000
+        let second = core(config())
+        second.start(appInForeground: true, at: clock.now)
+        second.track("B", properties: nil, at: clock.now)
+
+        let sessions = queued().map { $0["session_id"] as! String }
+        XCTAssertEqual(sessions[0], sessions[1])
+    }
+
+    func testOptOutDropsEverythingAndIsRemembered() {
+        let core = core(config(lifecycle: true))
+        core.start(appInForeground: false, at: clock.now)
+        core.optOut()
+        core.track("While out", properties: nil, at: clock.now)
+        core.identify("user_1", traits: nil, at: clock.now)
+        XCTAssertEqual(queue.count(), 0)
+
+        let relaunched = self.core(config(lifecycle: true))
+        relaunched.start(appInForeground: true, at: clock.now)
+        XCTAssertTrue(relaunched.isOptedOut)
+        XCTAssertEqual(queue.count(), 0)
+
+        core.optIn()
+        core.track("Back", properties: nil, at: clock.now)
+        XCTAssertEqual(names(), ["Back"])
+    }
+
+    func testOptOutByDefaultWaitsForOptIn() {
+        let core = core(config(lifecycle: true, optOutByDefault: true))
+        core.start(appInForeground: true, at: clock.now)
+        core.track("Nope", properties: nil, at: clock.now)
+        XCTAssertEqual(queue.count(), 0)
+    }
+
+    func testInvalidCallsAreIgnoredWithAWarning() {
+        let core = core(config())
+        core.start(appInForeground: false, at: clock.now)
+        let big = String(repeating: "x", count: 8_000)
+        core.track("", properties: nil, at: clock.now)
+        core.track("$purchase", properties: nil, at: clock.now)
+        core.track(String(repeating: "x", count: 201), properties: nil, at: clock.now)
+        core.identify("  ", traits: nil, at: clock.now)
+        core.track("Too big", properties: ["a": big, "b": big, "c": big, "d": big, "e": big], at: clock.now)
+
+        XCTAssertEqual(queue.count(), 0)
+        XCTAssertEqual(logger.warnings.count, 5)
+    }
+
+    func testTheQueueKeepsOnlyTheNewestEvents() {
+        let core = core(config(maxQueue: 100))
+        core.start(appInForeground: false, at: clock.now)
+        (0..<105).forEach { core.track("e\($0)", properties: nil, at: clock.now) }
+        XCTAssertEqual(queue.count(), 100)
+        XCTAssertEqual(names().first, "e5")
+    }
+
+    func testReachingFlushAtAndTheTimerSend() {
+        context.online = true
+        let core = core(config(flushAt: 3))
+        core.start(appInForeground: false, at: clock.now)
+        (0..<3).forEach { core.track("e\($0)", properties: nil, at: clock.now) }
+        XCTAssertEqual(transport.requests.count, 1)
+
+        core.track("late", properties: nil, at: clock.now)
+        XCTAssertEqual(queue.count(), 1)
+        runner.advance(30_000)
+        XCTAssertEqual(queue.count(), 0)
+    }
+
+    func testBackgroundingFlushesLifecycleEvents() {
+        let core = core(config(lifecycle: true))
+        core.start(appInForeground: true, at: clock.now)
+        context.online = true
+        core.onBackground(at: clock.now)
+
+        XCTAssertEqual(queue.count(), 0)
+        let sent = transport.requests.flatMap { request in (request.body["events"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String } }
+        XCTAssertEqual(sent, ["$app_installed", "$app_opened", "$app_backgrounded"])
+    }
+
+    func testTheIdentityIsReadableAsSoonAsStartReturns() {
+        // A state queue that hasn't run anything yet, as right after initialize in a real app.
+        final class DeferredRunner: TaskRunner {
+            var tasks: [() -> Void] = []
+            func execute(_ task: @escaping () -> Void) { tasks.append(task) }
+            func schedule(afterMillis delay: Int64, _ task: @escaping () -> Void) {}
+        }
+        let deferred = DeferredRunner()
+        let config = config(optOutByDefault: true)
+        let uploader = Uploader(batchURL: URL(string: "https://ingest.test/v1/batch")!, writeKey: config.writeKey,
+                                library: LibraryInfo(name: "t", version: "t", core: nil), queue: queue, transport: transport,
+                                contextProvider: context, clock: clock, runner: runner, logger: logger)
+        let core = TrackerCore(config: config, state: TrackerState(store: store), queue: queue, uploader: uploader,
+                               contextProvider: context, stateRunner: deferred, uploadRunner: runner, logger: logger)
+
+        core.start(appInForeground: false, at: clock.now)
+        let early = core.distinctId
+        XCTAssertNotNil(early)
+        XCTAssertTrue(core.isOptedOut)
+
+        deferred.tasks.forEach { $0() }
+        XCTAssertEqual(TrackerState(store: store).anonymousId, early)
+    }
+}
