@@ -8,11 +8,19 @@ final class StubProtocol: URLProtocol {
     static var body = Data()
     static var lastRequest: URLRequest?
     static var lastBody: Data?
+    static var failNextRequests = 0
+    static var requestCount = 0
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
+        Self.requestCount += 1
+        if Self.failNextRequests > 0 {
+            Self.failNextRequests -= 1
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         Self.lastRequest = request
         Self.lastBody = request.httpBody ?? request.httpBodyStream.map { stream in
             stream.open()
@@ -68,5 +76,26 @@ final class TransportTests: XCTestCase {
         XCTAssertEqual(response.status, 429)
         XCTAssertEqual(response.retryAfterSeconds, 17)
         XCTAssertTrue(response.body?.contains("rate_limited") == true)
+    }
+
+    func testRetriesOnceWhenAKeptAliveConnectionWasAlreadyClosed() throws {
+        StubProtocol.status = 200
+        StubProtocol.headers = [:]
+        StubProtocol.body = Data("{\"accepted\":1,\"rejected\":[]}".utf8)
+        StubProtocol.requestCount = 0
+        StubProtocol.failNextRequests = 1
+
+        let response = try transport().post(url: URL(string: "https://ingest.test/v1/batch")!, headers: [:], json: "{}")
+
+        XCTAssertEqual(response.status, 200)
+        XCTAssertEqual(StubProtocol.requestCount, 2)
+    }
+
+    func testOtherNetworkErrorsAreNotRetried() {
+        StubProtocol.requestCount = 0
+        StubProtocol.failNextRequests = 2
+        XCTAssertThrowsError(try transport().post(url: URL(string: "https://ingest.test/v1/batch")!, headers: [:], json: "{}"))
+        XCTAssertEqual(StubProtocol.requestCount, 2, "one retry, then the error reaches the uploader's backoff")
+        StubProtocol.failNextRequests = 0
     }
 }

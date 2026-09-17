@@ -44,6 +44,16 @@ final class URLSessionTransport: NSObject, HttpTransport, URLSessionTaskDelegate
         }
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
 
+        do {
+            return try send(request)
+        } catch let error as URLError where error.code == .networkConnectionLost {
+            // A kept-alive connection the server had already closed. Retrying once is safe: the server
+            // deduplicates events by event_id (§5.2).
+            return try send(request)
+        }
+    }
+
+    private func send(_ request: URLRequest) throws -> HttpResponse {
         let done = DispatchSemaphore(value: 0)
         var result: Result<HttpResponse, Error> = .failure(TransportError(message: "No response"))
         session.dataTask(with: request) { data, response, error in
