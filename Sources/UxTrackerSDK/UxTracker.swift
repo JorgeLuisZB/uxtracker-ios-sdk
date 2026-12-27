@@ -15,7 +15,7 @@ import UIKit
 public enum UxTracker {
 
     /// The SDK version sent in `context.library`.
-    public static let version = "1.0.0-beta.1"
+    public static let version = "1.0.0-beta.2"
 
     private static let libraryName = "uxtracker-ios"
     private static let maxPendingCalls = 1_000

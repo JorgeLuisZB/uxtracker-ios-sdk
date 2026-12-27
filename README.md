@@ -9,12 +9,12 @@ retried with backoff, and never block the main thread or crash your app.
 ## Install
 
 **Swift Package Manager** — File → Add Package Dependencies → `https://github.com/JorgeLuisZB/uxtracker-ios-sdk.git`,
-version `1.0.0-beta.1`, product `UxTrackerSDK`.
+version `1.0.0-beta.2`, product `UxTrackerSDK`.
 
 **CocoaPods**
 
 ```ruby
-pod 'UxTrackerSDK', :git => 'https://github.com/JorgeLuisZB/uxtracker-ios-sdk.git', :tag => '1.0.0-beta.1'
+pod 'UxTrackerSDK', :git => 'https://github.com/JorgeLuisZB/uxtracker-ios-sdk.git', :tag => '1.0.0-beta.2'
 ```
 
 ## Use
@@ -97,4 +97,4 @@ TEST_RUNNER_UXTRACKER_E2E_SERVER_URL=http://localhost:7002 TEST_RUNNER_UXTRACKER
   -only-testing:UxTrackerSDKTests/LiveBackendTests
 ```
 
-Releases: update `UxTracker.version` and the podspec version, then tag (e.g. `1.0.0-beta.1`).
+Releases: update `UxTracker.version` and the podspec version, then tag (e.g. `1.0.0-beta.2`).

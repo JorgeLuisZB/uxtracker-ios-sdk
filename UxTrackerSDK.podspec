@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'UxTrackerSDK'
-  s.version          = '1.0.0-beta.1'
+  s.version          = '1.0.0-beta.2'
   s.summary          = 'UxTracker product analytics SDK for iOS.'
   s.description      = 'Native iOS SDK for UxTracker: durable event queue, batching, retries, sessions and identity, following the UxTracker ingestion protocol v1.'
   s.homepage         = 'https://github.com/JorgeLuisZB/uxtracker-ios-sdk'
