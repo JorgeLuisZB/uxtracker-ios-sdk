@@ -1,6 +1,7 @@
 import Foundation
 
 /// Sends the queue in FIFO batches and applies the protocol's response rules (§5.1) and retry policy (§10.4).
+/// Events leave the queue only when UxTracker itself says so: any other answer keeps them for a later try.
 /// Runs only on the upload runner, one request at a time.
 final class Uploader {
     static let maxBatchEvents = 100
@@ -8,6 +9,7 @@ final class Uploader {
     static let envelopeOverheadBytes = 64
     static let maxBackoffSeconds: Int64 = 300
     static let defaultRetryAfterSeconds: Int64 = 60
+    static let maxRetryAfterSeconds: Int64 = 3_600
 
     private let batchURL: URL
     private let writeKey: String
@@ -82,30 +84,37 @@ final class Uploader {
 
     /// Returns true to keep sending.
     private func handle(_ response: HttpResponse, batch: [QueuedEvent], now: Int64) -> Bool {
+        let body = Json.object(response.body)
+        let refused = (body?["error"] as? [String: Any])?["code"] != nil
         switch response.status {
-        case 200:
+        case 200 where body?["accepted"] is Int:
             queue.remove(ids: batch.map(\.id))
             attempt = 0
             // After a 413 split, grow back so a large backlog isn't sent one event at a time.
             batchLimit = min(Uploader.maxBatchEvents, batchLimit * 2)
-            logRejections(response.body)
+            logRejections(body)
             return true
-        case 413:
-            if batch.count == 1 {
-                logger.warn("Dropping an event the server refuses as too large")
-                queue.remove(ids: batch.map(\.id))
-            } else {
-                batchLimit = max(1, batch.count / 2)
-            }
+        case 413 where batch.count > 1:
+            // Smaller batches lose nothing, whoever refused this one.
+            batchLimit = batch.count / 2
             return true
-        case 401, 403:
+        case 413 where refused:
+            logger.warn("Dropping an event the server refuses as too large")
+            queue.remove(ids: batch.map(\.id))
+            return true
+        case 401 where refused, 403 where refused:
             disabledLock.lock()
             disabled = true
             disabledLock.unlock()
             logger.error("Server refused the write key (\(response.status)): \(response.body ?? ""). Sending stops until the app restarts; events are kept.")
             return false
+        case 400 where refused, 415 where refused:
+            // Malformed batch: retrying can't fix it (§5.1).
+            logger.error("Server rejected a batch of \(batch.count) events (\(response.status)): \(response.body ?? "")")
+            queue.remove(ids: batch.map(\.id))
+            return true
         case 429:
-            let wait = response.retryAfterSeconds ?? Uploader.defaultRetryAfterSeconds
+            let wait = min(max(1, response.retryAfterSeconds ?? Uploader.defaultRetryAfterSeconds), Uploader.maxRetryAfterSeconds)
             notBeforeMillis = now + wait * 1000
             logger.debug("Rate limited; retrying in \(wait)s")
             scheduleRetry(afterMillis: wait * 1000)
@@ -113,12 +122,12 @@ final class Uploader {
         case 500...599:
             backOff(now: now)
             return false
-        case 400...499:
-            // Malformed batch: retrying can't fix it (§5.1).
-            logger.error("Server rejected a batch of \(batch.count) events (\(response.status)): \(response.body ?? "")")
-            queue.remove(ids: batch.map(\.id))
-            return true
         default:
+            // A wrong serverUrl, or a proxy or a Wi-Fi sign-in page that answered instead of UxTracker.
+            // Only the first one is logged as an error, not every retry.
+            if attempt == 0 {
+                logger.error("The answer (\(response.status)) isn't from UxTracker's ingestion endpoint. Check serverUrl: \(batchURL). Events are kept.")
+            }
             backOff(now: now)
             return false
         }
@@ -165,8 +174,8 @@ final class Uploader {
         }
     }
 
-    private func logRejections(_ body: String?) {
-        guard let rejected = Json.object(body)?["rejected"] as? [[String: Any]] else { return }
+    private func logRejections(_ body: [String: Any]?) {
+        guard let rejected = body?["rejected"] as? [[String: Any]] else { return }
         for item in rejected {
             logger.warn("Server rejected event \(item["event_id"] ?? ""): \(item["code"] ?? "") (\(item["message"] ?? ""))")
         }

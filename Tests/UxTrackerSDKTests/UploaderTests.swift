@@ -18,6 +18,8 @@ final class UploaderTests: XCTestCase {
         (0..<count).forEach { queue.add("{\"event_id\":\"\($0)\",\"pad\":\"\(String(repeating: "x", count: size))\"}") }
     }
 
+    private func error(_ code: String) -> String { "{\"error\":{\"code\":\"\(code)\",\"message\":\"x\"}}" }
+
     func testSendsInBatchesOfAtMostOneHundredWithHeaders() {
         enqueue(230)
         uploader.flush()
@@ -94,9 +96,7 @@ final class UploaderTests: XCTestCase {
 
     func testTooLargeSplitsTheBatchAndDropsASingleEvent() {
         enqueue(4)
-        transport.respond(413)
-        transport.respond(413)
-        transport.respond(413)
+        (0..<3).forEach { _ in transport.respond(413, body: error("payload_too_large")) }
         uploader.flush()
         XCTAssertEqual(transport.requests.indices.map { transport.events($0).count }, [4, 2, 1, 1, 2])
         XCTAssertEqual(queue.count(), 0)
@@ -104,7 +104,7 @@ final class UploaderTests: XCTestCase {
 
     func testMalformedBatchesAreDroppedAndRejectionsLogged() {
         enqueue(2)
-        transport.respond(400)
+        transport.respond(400, body: error("malformed_batch"))
         uploader.flush()
         XCTAssertEqual(queue.count(), 0)
 
@@ -112,6 +112,63 @@ final class UploaderTests: XCTestCase {
         transport.respond(200, body: "{\"accepted\":0,\"rejected\":[{\"index\":0,\"event_id\":\"0\",\"code\":\"invalid_name\",\"message\":\"x\"}]}")
         uploader.flush()
         XCTAssertTrue(logger.warnings.last?.contains("invalid_name") == true)
+    }
+
+    func testAnswersThatAreNotFromUxTrackerKeepTheEvents() {
+        let page = "<html><body>Sign in to the Wi-Fi</body></html>"
+        let answers: [(status: Int, body: String?)] = [
+            (200, page), (200, nil), (200, ""), (200, "{}"), (200, "[]"), (200, "{\"accepted\":\"yes\"}"),
+            (204, nil), (302, nil), (400, page), (401, page), (403, page), (404, page), (405, nil), (415, "{\"error\":\"nope\"}"),
+            (404, error("not_found")),
+        ]
+        enqueue(2)
+        answers.forEach { transport.respond($0.status, body: $0.body) }
+        uploader.flush()
+
+        for (index, answer) in answers.enumerated() {
+            XCTAssertEqual(transport.requests.count, index + 1, "\(answer)")
+            XCTAssertEqual(queue.count(), 2, "\(answer)")
+            runner.advance(300_000)
+        }
+        XCTAssertFalse(uploader.isDisabled)
+        XCTAssertEqual(queue.count(), 0)
+    }
+
+    func testAWrongServerUrlIsLoggedOnceNotOnEveryRetry() {
+        enqueue(1)
+        (0..<3).forEach { _ in transport.respond(404, body: "<h1>Not found</h1>") }
+        uploader.flush()
+        (0..<2).forEach { _ in runner.advance(300_000) }
+
+        XCTAssertEqual(transport.requests.count, 3)
+        XCTAssertEqual(logger.errors.count, 1)
+        XCTAssertTrue(logger.errors[0].contains("https://ingest.test/v1/batch"))
+
+        runner.advance(300_000)
+        XCTAssertEqual(queue.count(), 0)
+    }
+
+    func testAProxyThatRefusesTheSizeNeverDropsTheEvent() {
+        enqueue(2)
+        (0..<2).forEach { _ in transport.respond(413, body: "<html>Request Entity Too Large</html>") }
+        uploader.flush()
+
+        XCTAssertEqual(transport.requests.indices.map { transport.events($0).count }, [2, 1])
+        XCTAssertEqual(queue.count(), 2)
+        runner.advance(300_000)
+        XCTAssertEqual(queue.count(), 0)
+    }
+
+    func testAStrangeRetryAfterNeitherLoopsNorStopsSendingForever() {
+        for (retryAfter, wait) in [(Int64(-5), Int64(1_000)), (0, 1_000), (Int64.max, 3_600_000)] {
+            enqueue(1)
+            transport.respond(429, retryAfter: retryAfter)
+            uploader.flush()
+
+            XCTAssertEqual(runner.nextDelay, wait)
+            runner.advance(wait)
+            XCTAssertEqual(queue.count(), 0)
+        }
     }
 
     func testDoesNotSendWhileOffline() {
