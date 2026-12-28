@@ -1,7 +1,7 @@
 #if canImport(UIKit)
 import UIKit
 
-/// Foreground/background from UIApplication notifications. Works when the SDK starts late (Flutter, React Native):
+/// Foreground/background from UIApplication notifications. Works when the SDK starts late (Flutter):
 /// the current application state is read at registration.
 final class LifecycleTracker {
     private let core: TrackerCore

@@ -6,7 +6,7 @@ struct QueuedEvent {
     let json: String
 }
 
-/// Durable FIFO of serialized events (ingestion protocol §10.3).
+/// Durable FIFO of serialized events.
 protocol EventQueue: AnyObject {
     func add(_ json: String)
     func peek(limit: Int) -> [QueuedEvent]

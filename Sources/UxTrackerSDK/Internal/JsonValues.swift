@@ -1,6 +1,6 @@
 import Foundation
 
-/// Converts host-app values to protocol-valid JSON (§4.3, §3.2). Invalid entries are dropped with a warning,
+/// Converts host-app values to JSON that the server accepts. Invalid entries are dropped with a warning,
 /// long strings are truncated. Never throws.
 final class JsonValues {
     static let maxProperties = 255
@@ -47,7 +47,7 @@ final class JsonValues {
         case is NSNull:
             return NSNull()
         case let string as String:
-            return string.count > Self.maxStringLength ? String(string.prefix(Self.maxStringLength)) : string
+            return string.cut(to: Self.maxStringLength)
         case let number as NSNumber:
             // Booleans arrive as NSNumber from Objective-C and Flutter channels.
             if CFGetTypeID(number) == CFBooleanGetTypeID() { return number.boolValue }
@@ -60,7 +60,9 @@ final class JsonValues {
         case let date as Date:
             return Iso8601.format(millis: Int64(date.timeIntervalSince1970 * 1000))
         case let url as URL:
-            return url.absoluteString
+            return url.absoluteString.cut(to: Self.maxStringLength)
+        case let uuid as UUID:
+            return uuid.uuidString.lowercased()
         case let dictionary as [String: Any]:
             guard depth <= Self.maxDepth else { return tooDeep(path) }
             var object: [String: Any] = [:]
@@ -72,7 +74,7 @@ final class JsonValues {
             guard depth <= Self.maxDepth else { return tooDeep(path) }
             return array.enumerated().compactMap { convert($0.element, depth: depth + 1, path: "\(path)[\($0.offset)]") }
         default:
-            logger.warn("\(path) dropped: \(type(of: value)) can't be sent; use strings, numbers, booleans, dictionaries or arrays")
+            logger.warn("\(path) dropped: \(type(of: value)) can't be sent; use strings, numbers, booleans, dates, dictionaries or arrays")
             return nil
         }
     }
@@ -83,10 +85,27 @@ final class JsonValues {
     }
 
     private func validKey(_ key: String, _ location: String) -> Bool {
-        guard !key.isEmpty, key.count <= Self.maxKeyLength else {
+        guard !key.isEmpty, key.length <= Self.maxKeyLength else {
             logger.warn("A key in \(location) was dropped: keys must be 1..\(Self.maxKeyLength) characters")
             return false
         }
         return true
+    }
+}
+
+extension String {
+    var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    /// As the server counts it, where an emoji is two or more.
+    var length: Int { utf16.count }
+
+    /// The beginning, without a part of an emoji at the end.
+    func cut(to maxLength: Int) -> String {
+        guard length > maxLength else { return self }
+        var size = 0
+        return String(prefix { character in
+            size += character.utf16.count
+            return size <= maxLength
+        })
     }
 }

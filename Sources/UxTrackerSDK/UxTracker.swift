@@ -7,7 +7,7 @@ import UIKit
 ///
 /// ```swift
 /// UxTracker.initialize(config: UxTrackerConfig(writeKey: writeKey, serverUrl: serverUrl))
-/// UxTracker.track("Menu day selected", properties: ["day": "monday"])
+/// UxTracker.track("Order completed", properties: ["total": 598.0])
 /// ```
 ///
 /// Every method returns immediately and never throws. Calls made before `initialize` are kept (up to 1,000)
@@ -27,8 +27,16 @@ public enum UxTracker {
     private static var lifecycle: LifecycleTracker?
     #endif
 
-    /// Call from the main thread (it reads the application state once).
+    /// Starts the SDK. Only the first call counts, and a wrong `config` is logged as an error and starts nothing.
+    ///
+    /// Call it on the main thread, because it reads the application state. From another one it starts a moment later,
+    /// and `distinctId` is nil until then.
     public static func initialize(config: UxTrackerConfig) {
+        guard Thread.isMainThread else {
+            // Without waiting for the main thread, which may be waiting for this one.
+            DispatchQueue.main.async { initialize(config: config) }
+            return
+        }
         let logger = OSLogger(debug: config.debug)
         if let problem = config.problem {
             logger.error("UxTracker not started: \(problem)")
@@ -61,7 +69,7 @@ public enum UxTracker {
         var foreground = false
         #if canImport(UIKit)
         let tracker = LifecycleTracker(core: newCore, clock: SystemClock())
-        foreground = Thread.isMainThread ? tracker.register() : DispatchQueue.main.sync { tracker.register() }
+        foreground = tracker.register()
         lifecycle = tracker
         #endif
         newCore.start(appInForeground: foreground, at: SystemClock().nowMillis())
@@ -71,7 +79,7 @@ public enum UxTracker {
         core = newCore
     }
 
-    /// Records an action. Names starting with `$` are reserved.
+    /// Records an action. Names have up to 200 characters, and those starting with `$` are reserved.
     public static func track(_ name: String, properties: [String: Any]? = nil) {
         let at = SystemClock().nowMillis()
         call { $0.track(name, properties: properties, at: at) }
@@ -89,12 +97,13 @@ public enum UxTracker {
         call { $0.identify(userId, traits: traits, at: at) }
     }
 
-    /// Puts the user in a group (company, team, clinic…); later events carry the membership.
+    /// Puts the user in a group (company, team, store…); later events carry the membership.
     public static func group(_ groupType: String, key groupKey: String, traits: [String: Any]? = nil) {
         let at = SystemClock().nowMillis()
         call { $0.group(type: groupType, key: groupKey, traits: traits, at: at) }
     }
 
+    /// Takes the user out of a group: later events don't carry it.
     public static func unsetGroup(_ groupType: String) {
         call { $0.unsetGroup(groupType) }
     }
@@ -104,6 +113,7 @@ public enum UxTracker {
         call { $0.register(properties) }
     }
 
+    /// Removes one super property.
     public static func unregister(_ key: String) {
         call { $0.unregister(key) }
     }
@@ -124,25 +134,30 @@ public enum UxTracker {
         call { $0.optOut() }
     }
 
+    /// Starts recording again, or for the first time with `optOutByDefault`. What was called while opted out is lost:
+    /// call `identify`, `group` and `register` again.
     public static func optIn() {
-        call { $0.optIn() }
+        let at = SystemClock().nowMillis()
+        call { $0.optIn(at: at) }
     }
 
+    /// Whether nothing is being recorded because of `optOut` or `optOutByDefault`. False before `initialize`.
     public static var isOptedOut: Bool {
         lock.lock()
         defer { lock.unlock() }
         return core?.isOptedOut ?? false
     }
 
-    /// The current distinct id: the user id after `identify`, otherwise the anonymous id. Nil before initialization.
+    /// The current distinct id: the user id after `identify`, otherwise the anonymous id. Nil before `initialize`, and
+    /// until the person accepts with `optOutByDefault`.
     public static var distinctId: String? {
         lock.lock()
         defer { lock.unlock() }
         return core?.distinctId
     }
 
-    /// For SDK wrappers (Flutter, React Native): reports the wrapper as `context.library` with this SDK as
-    /// `library.core` (§10.6). Must be called before `initialize`.
+    /// For SDKs that wrap this one, like the Flutter SDK: reports the wrapper as `context.library` with this SDK as
+    /// `library.core`. Must be called before `initialize`.
     public static func setWrapper(name: String, version: String) {
         lock.lock()
         defer { lock.unlock() }
