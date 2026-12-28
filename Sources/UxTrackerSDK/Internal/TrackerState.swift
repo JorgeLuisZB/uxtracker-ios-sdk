@@ -1,6 +1,6 @@
 import Foundation
 
-/// Persisted identity, session and preferences (§7, §8, §9, §10.2). Accessed only on the state queue.
+/// Persisted identity, session and preferences. Accessed only on the state queue.
 final class TrackerState {
     private let store: KeyValueStore
 

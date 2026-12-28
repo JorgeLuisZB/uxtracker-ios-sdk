@@ -37,7 +37,7 @@ final class PlatformTests: XCTestCase {
     func testGzipIsValid() throws {
         XCTAssertEqual(Gzip.crc32(Data("123456789".utf8)), 0xCBF43926)
 
-        let original = Data(String(repeating: "{\"event\":\"Menu day selected\"}", count: 200).utf8)
+        let original = Data(String(repeating: "{\"event\":\"Order completed\"}", count: 200).utf8)
         let gzipped = try XCTUnwrap(Gzip.compress(original))
         XCTAssertEqual(Array(gzipped.prefix(3)), [0x1f, 0x8b, 0x08])
         XCTAssertLessThan(gzipped.count, original.count)
@@ -67,5 +67,17 @@ final class PlatformTests: XCTestCase {
         XCTAssertFalse(((context["device"] as? [String: Any])?["model"] as? String ?? "").isEmpty)
         XCTAssertNotNil(context["timezone"])
         XCTAssertNotNil(Json.string(context), "context must serialize")
+    }
+
+    func testStartingOutsideTheMainThreadNeverWaitsForIt() {
+        let started = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            // Opted out, so the test stores and sends nothing.
+            UxTracker.initialize(config: UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", optOutByDefault: true))
+            started.signal()
+        }
+        // This is the main thread, and it is busy.
+        XCTAssertEqual(started.wait(timeout: .now() + 5), .success)
+        UxTracker.track("While starting")
     }
 }

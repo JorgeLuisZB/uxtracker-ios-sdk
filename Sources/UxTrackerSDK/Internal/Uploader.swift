@@ -1,6 +1,6 @@
 import Foundation
 
-/// Sends the queue in FIFO batches and applies the protocol's response rules (§5.1) and retry policy (§10.4).
+/// Sends the queue in FIFO batches and applies the rules for the answers and the retries.
 /// Events leave the queue only when UxTracker itself says so: any other answer keeps them for a later try.
 /// Runs only on the upload runner, one request at a time.
 final class Uploader {
@@ -109,7 +109,7 @@ final class Uploader {
             logger.error("Server refused the write key (\(response.status)): \(response.body ?? ""). Sending stops until the app restarts; events are kept.")
             return false
         case 400 where refused, 415 where refused:
-            // Malformed batch: retrying can't fix it (§5.1).
+            // Malformed batch: retrying can't fix it.
             logger.error("Server rejected a batch of \(batch.count) events (\(response.status)): \(response.body ?? "")")
             queue.remove(ids: batch.map(\.id))
             return true
@@ -133,7 +133,7 @@ final class Uploader {
         }
     }
 
-    /// Up to `batchLimit` events and well under the 1 MB body limit (§3.2).
+    /// Up to `batchLimit` events and well under the 1 MB body limit.
     private func nextBatch() -> [QueuedEvent] {
         var bytes = Uploader.envelopeOverheadBytes
         var batch: [QueuedEvent] = []
@@ -146,7 +146,7 @@ final class Uploader {
         return batch
     }
 
-    /// `sent_at` is fresh on every attempt, retries included (§3.1).
+    /// `sent_at` is fresh on every attempt, retries included.
     private func envelope(_ batch: [QueuedEvent], now: Int64) -> String {
         "{\"sent_at\":\"\(Iso8601.format(millis: now))\",\"events\":[" + batch.map(\.json).joined(separator: ",") + "]}"
     }
@@ -155,7 +155,7 @@ final class Uploader {
         ["X-UxTracker-Key": writeKey, "X-UxTracker-Library": library.header]
     }
 
-    /// Exponential backoff with full jitter: random(0, min(300, 2^attempt)) seconds (§10.4).
+    /// Exponential backoff with full jitter: random(0, min(300, 2^attempt)) seconds.
     private func backOff(now: Int64) {
         attempt += 1
         let cap = min(Uploader.maxBackoffSeconds, Int64(1) << Int64(min(attempt, 30)))

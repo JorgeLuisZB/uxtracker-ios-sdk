@@ -1,6 +1,6 @@
 import Foundation
 
-/// The SDK's behaviour (ingestion protocol §7, §8, §9, §10), independent of UIKit so it can be unit tested.
+/// The SDK's behaviour, independent of UIKit so it can be unit tested.
 ///
 /// Threading: every state change and queue write runs on `stateRunner`, in call order; sending runs on
 /// `uploadRunner`. Public calls capture their timestamp on the caller's thread and return immediately.
@@ -10,7 +10,6 @@ final class TrackerCore {
     static let maxEventBytes = 32 * 1024
     static let maxGroupTypes = 5
     static let activityPersistIntervalMillis: Int64 = 5_000
-    static let reservedEventNames: Set<String> = ["$app_installed", "$app_updated", "$app_opened", "$app_backgrounded", "$screen", "$pageview"]
 
     private let config: UxTrackerConfig
     private let state: TrackerState
@@ -24,10 +23,16 @@ final class TrackerCore {
 
     private var lastActivityAt: Int64 = 0
     private var lastActivityPersistedAt: Int64 = 0
+    /// Off while the person hasn't accepted: nothing is stored or recorded.
+    private var recording = false
+    /// The `from_background` of the opening that couldn't be recorded, while the app is still open.
+    private var missedOpening: Bool?
 
     private let flagsLock = NSLock()
     private var flushPending = false
+    // What the app reads. They change in the caller's thread, so they are right as soon as each call returns.
     private var optedOutFlag: Bool
+    /// Nil while nothing has been stored.
     private var currentDistinctId: String?
 
     init(config: UxTrackerConfig, state: TrackerState, queue: EventQueue, uploader: Uploader,
@@ -48,34 +53,15 @@ final class TrackerCore {
     var distinctId: String? { locked { currentDistinctId } }
 
     func start(appInForeground: Bool, at: Int64) {
-        // Read (and, on first launch, create) the identity on the caller's thread, so distinctId and isOptedOut
-        // are right as soon as initialize returns. Writes still happen in order on the state queue.
-        let newAnonymousId = state.anonymousId == nil ? newId() : nil
-        let optedOut = state.optedOut ?? config.optOutByDefault
+        let accepted = !(state.optedOut ?? config.optOutByDefault)
         locked {
-            currentDistinctId = state.distinctId ?? newAnonymousId
-            optedOutFlag = optedOut
+            optedOutFlag = !accepted
+            currentDistinctId = state.distinctId
         }
+        let newAnonymousId = accepted ? createIdentity() : nil
         stateRunner.execute { [self] in
-            let firstLaunch = newAnonymousId != nil
-            if let newAnonymousId = newAnonymousId { state.anonymousId = newAnonymousId }
             lastActivityAt = state.lastActivityAt ?? 0
-            ensureSession(at: at)
-
-            let current = contextProvider.appVersion()
-            if config.trackAppLifecycle && !optedOut {
-                if firstLaunch {
-                    enqueueTrack(name: "$app_installed", properties: [:], at: at)
-                } else if state.lastAppVersion != nil, state.lastAppVersion != current.version || state.lastAppBuild != current.build {
-                    var previous: [String: Any] = [:]
-                    previous["previous_version"] = state.lastAppVersion
-                    previous["previous_build"] = state.lastAppBuild
-                    enqueueTrack(name: "$app_updated", properties: previous, at: at)
-                }
-            }
-            state.lastAppVersion = current.version
-            state.lastAppBuild = current.build
-
+            if accepted { begin(at: at, newAnonymousId: newAnonymousId) } else { queue.clear() }
             if appInForeground { foreground(at: at, fromBackground: false) }
             scheduleTimer()
             requestFlush() // whatever the last run couldn't send
@@ -83,12 +69,42 @@ final class TrackerCore {
         }
     }
 
-    // MARK: Public API (§10.2)
+    /// Returns the new anonymous id, or nil when there is an identity already.
+    private func createIdentity() -> String? {
+        locked {
+            guard currentDistinctId == nil else { return nil }
+            currentDistinctId = newId()
+            return currentDistinctId
+        }
+    }
+
+    /// `newAnonymousId` comes only the first time, which counts as the installation.
+    private func begin(at: Int64, newAnonymousId: String?) {
+        recording = true
+        if let newAnonymousId = newAnonymousId { state.anonymousId = newAnonymousId }
+        ensureSession(at: at)
+
+        let current = contextProvider.appVersion()
+        if config.trackAppLifecycle {
+            if newAnonymousId != nil {
+                enqueueTrack(name: "$app_installed", properties: [:], at: at)
+            } else if state.lastAppVersion != nil, state.lastAppVersion != current.version || state.lastAppBuild != current.build {
+                var previous: [String: Any] = [:]
+                previous["previous_version"] = state.lastAppVersion
+                previous["previous_build"] = state.lastAppBuild
+                enqueueTrack(name: "$app_updated", properties: previous, at: at)
+            }
+        }
+        state.lastAppVersion = current.version
+        state.lastAppBuild = current.build
+    }
+
+    // MARK: Public API
 
     func track(_ name: String, properties: [String: Any]?, at: Int64) {
         let props = json.properties(properties, where: "properties")
         stateRunner.execute { [self] in
-            guard !isOptedOut, validName(name) else { return }
+            guard recording, validName(name) else { return }
             enqueueTrack(name: name, properties: props, at: at)
         }
     }
@@ -96,8 +112,12 @@ final class TrackerCore {
     func screen(_ name: String, properties: [String: Any]?, at: Int64) {
         var props = json.properties(properties, where: "properties")
         stateRunner.execute { [self] in
-            guard !isOptedOut else { return }
-            props["$screen_name"] = String(name.prefix(JsonValues.maxStringLength))
+            guard recording else { return }
+            guard !name.isBlank else {
+                logger.warn("screen ignored: the name is empty")
+                return
+            }
+            props["$screen_name"] = name.cut(to: JsonValues.maxStringLength)
             enqueueTrack(name: "$screen", properties: props, at: at)
         }
     }
@@ -105,11 +125,11 @@ final class TrackerCore {
     func identify(_ userId: String, traits: [String: Any]?, at: Int64) {
         let traitsJson = json.properties(traits, where: "traits")
         let id = userId.trimmingCharacters(in: .whitespacesAndNewlines)
-        let valid = !id.isEmpty && id.count <= Self.maxIdLength
+        let valid = !id.isEmpty && id.length <= Self.maxIdLength
         // Visible to distinctId right away; the event itself is built in call order on the state queue.
         if valid && !isOptedOut { locked { currentDistinctId = id } }
         stateRunner.execute { [self] in
-            guard !isOptedOut else { return }
+            guard recording else { return }
             guard valid else {
                 logger.warn("identify ignored: userId must be 1..\(Self.maxIdLength) characters")
                 return
@@ -119,7 +139,7 @@ final class TrackerCore {
                 if !traitsJson.isEmpty { enqueue(identifyEvent(anonymousId: nil, traits: traitsJson, at: at), at: at) }
                 return
             }
-            // anonymous_id only when coming from the anonymous state; switching users without reset() omits it (§4.6).
+            // anonymous_id only when coming from the anonymous state; switching users without reset() omits it.
             let anonymousId = currentUser == nil ? state.anonymousId : nil
             state.userId = id
             enqueue(identifyEvent(anonymousId: anonymousId, traits: traitsJson, at: at), at: at)
@@ -129,12 +149,12 @@ final class TrackerCore {
     func group(type groupType: String, key groupKey: String, traits: [String: Any]?, at: Int64) {
         let traitsJson = json.properties(traits, where: "traits")
         stateRunner.execute { [self] in
-            guard !isOptedOut else { return }
+            guard recording else { return }
             guard groupType.range(of: "^[a-z][a-z0-9_]{0,49}$", options: .regularExpression) != nil else {
                 logger.warn("group ignored: groupType '\(groupType)' must match ^[a-z][a-z0-9_]{0,49}$")
                 return
             }
-            guard !groupKey.isEmpty, groupKey.count <= Self.maxIdLength else {
+            guard !groupKey.isEmpty, groupKey.length <= Self.maxIdLength else {
                 logger.warn("group ignored: groupKey must be 1..\(Self.maxIdLength) characters")
                 return
             }
@@ -164,6 +184,7 @@ final class TrackerCore {
     func register(_ properties: [String: Any]) {
         let props = json.properties(properties, where: "super properties")
         stateRunner.execute { [self] in
+            guard recording else { return }
             state.superProperties = state.superProperties.merging(props) { _, new in new }
         }
     }
@@ -176,8 +197,9 @@ final class TrackerCore {
         }
     }
 
-    /// §8.4: new anonymous id and session; queued events keep the identity they were created with.
+    /// New anonymous id and session; queued events keep the identity they were created with.
     func reset(at: Int64) {
+        guard distinctId != nil else { return }
         let newAnonymousId = newId()
         locked { currentDistinctId = newAnonymousId }
         stateRunner.execute { [self] in
@@ -185,22 +207,28 @@ final class TrackerCore {
             state.userId = nil
             state.superProperties = [:]
             state.groups = [:]
-            newSession(at: at)
+            if recording { newSession(at: at) } else { state.sessionId = nil }
         }
     }
 
     func optOut() {
+        locked { optedOutFlag = true }
         stateRunner.execute { [self] in
-            locked { optedOutFlag = true }
+            recording = false
             state.optedOut = true
             queue.clear()
         }
     }
 
-    func optIn() {
+    func optIn(at: Int64) {
+        let newAnonymousId = createIdentity()
+        locked { optedOutFlag = false }
         stateRunner.execute { [self] in
-            locked { optedOutFlag = false }
             state.optedOut = false
+            guard !recording else { return }
+            begin(at: at, newAnonymousId: newAnonymousId)
+            // The app is still open since before the person accepted.
+            if let fromBackground = missedOpening { recordOpening(at: at, fromBackground: fromBackground) }
         }
     }
 
@@ -223,7 +251,9 @@ final class TrackerCore {
 
     func onBackground(at: Int64) {
         stateRunner.execute { [self] in
-            if config.trackAppLifecycle && !isOptedOut {
+            missedOpening = nil
+            guard recording else { return }
+            if config.trackAppLifecycle {
                 enqueueTrack(name: "$app_backgrounded", properties: [:], at: at)
             }
             lastActivityAt = at
@@ -233,16 +263,26 @@ final class TrackerCore {
     }
 
     private func foreground(at: Int64, fromBackground: Bool) {
+        guard recording else {
+            missedOpening = fromBackground
+            return
+        }
         ensureSession(at: at)
-        if config.trackAppLifecycle && !isOptedOut {
+        recordOpening(at: at, fromBackground: fromBackground)
+    }
+
+    private func recordOpening(at: Int64, fromBackground: Bool) {
+        missedOpening = nil
+        if config.trackAppLifecycle {
             enqueueTrack(name: "$app_opened", properties: ["from_background": fromBackground], at: at)
         }
     }
 
-    // MARK: Sessions (§7)
+    // MARK: Sessions
 
     private func ensureSession(at: Int64) {
-        let expired = lastActivityAt == 0 || at - lastActivityAt > Int64(config.sessionTimeoutSeconds) * 1000
+        // In both directions, because the phone's clock can be changed.
+        let expired = lastActivityAt == 0 || abs(at - lastActivityAt) > Int64(config.sessionTimeoutSeconds) * 1000
         if state.sessionId == nil || expired { newSession(at: at) }
     }
 
@@ -308,11 +348,11 @@ final class TrackerCore {
     }
 
     private func validName(_ name: String) -> Bool {
-        guard !name.isEmpty, name.count <= Self.maxNameLength else {
-            logger.warn("track ignored: name must be 1..\(Self.maxNameLength) characters")
+        guard !name.isBlank, name.length <= Self.maxNameLength else {
+            logger.warn("track ignored: the name is empty or longer than \(Self.maxNameLength) characters")
             return false
         }
-        if name.hasPrefix("$") && !Self.reservedEventNames.contains(name) {
+        if name.hasPrefix("$") {
             logger.warn("track ignored: names starting with $ are reserved (\(name))")
             return false
         }

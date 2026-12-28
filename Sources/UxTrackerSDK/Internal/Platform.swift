@@ -37,7 +37,7 @@ final class OSLogger: Logger {
     }
 }
 
-/// Serial background work (ingestion protocol §10.5): calls return at once and nothing runs on the main thread.
+/// Serial background work: calls return at once and nothing runs on the main thread.
 protocol TaskRunner {
     func execute(_ task: @escaping () -> Void)
     func schedule(afterMillis delay: Int64, _ task: @escaping () -> Void)

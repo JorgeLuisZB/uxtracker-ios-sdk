@@ -1,14 +1,14 @@
 import Foundation
 
-/// SDK configuration (ingestion protocol §10.1).
+/// SDK configuration.
 ///
 /// ```swift
-/// let config = UxTrackerConfig(writeKey: "uxt_pk_live_mx_…", serverUrl: "https://ingest.mx.example.com")
+/// let config = UxTrackerConfig(writeKey: "uxt_pk_live_mx_…", serverUrl: "https://uxtracker.example.com/mx")
 /// ```
 public struct UxTrackerConfig {
     /// Project write key (`uxt_pk_…`). Public by design: it can only send data.
     public let writeKey: String
-    /// Ingestion host of the project's region. `https://` is required unless `debug` is on.
+    /// Address of the project's region. `https://` is required unless `debug` is on.
     public let serverUrl: String
     /// Seconds between automatic flushes. Minimum 5.
     public let flushIntervalSeconds: Int
@@ -20,7 +20,7 @@ public struct UxTrackerConfig {
     public let sessionTimeoutSeconds: Int
     /// Sends `$app_installed`, `$app_updated`, `$app_opened` and `$app_backgrounded` automatically.
     public let trackAppLifecycle: Bool
-    /// Starts opted out until `UxTracker.optIn()` is called, for apps that ask for consent first.
+    /// Stores and sends nothing until `UxTracker.optIn()` is called, for apps that ask for consent first.
     public let optOutByDefault: Bool
     /// Verbose logging (subsystem `com.wzagroup.uxtracker`), and allows `http://` servers for local development.
     public let debug: Bool
