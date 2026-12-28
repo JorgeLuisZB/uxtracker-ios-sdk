@@ -17,7 +17,7 @@ struct AppVersion: Equatable {
     let build: String?
 }
 
-/// Automatically collected `context` (§4.4) and device state the SDK needs.
+/// Automatically collected `context` and device state the SDK needs.
 protocol ContextProvider: AnyObject {
     func context() -> [String: Any]
     func appVersion() -> AppVersion
@@ -31,7 +31,7 @@ final class DeviceContextProvider: ContextProvider {
     private let lock = NSLock()
     private var path: NWPath?
 
-    /// Reads UIKit values, so it hops to the main thread when created elsewhere.
+    /// Must be created on the main thread, because it reads UIKit values.
     init(library: LibraryInfo, bundle: Bundle = .main) {
         let info = bundle.infoDictionary ?? [:]
         version = AppVersion(version: info["CFBundleShortVersionString"] as? String, build: info["CFBundleVersion"] as? String)
@@ -44,8 +44,7 @@ final class DeviceContextProvider: ContextProvider {
         if let build = version.build { app["build"] = build }
         if let namespace = bundle.bundleIdentifier { app["namespace"] = namespace }
         var context: [String: Any] = ["library": libraryInfo, "app": app]
-        let device = Self.onMain { Self.uiContext() }
-        context.merge(device) { current, _ in current }
+        context.merge(Self.uiContext()) { current, _ in current }
         staticContext = context
 
         monitor.pathUpdateHandler = { [weak self] path in
@@ -63,7 +62,7 @@ final class DeviceContextProvider: ContextProvider {
 
     func context() -> [String: Any] {
         var context = staticContext
-        context["locale"] = Locale.current.identifier.replacingOccurrences(of: "_", with: "-")
+        context["locale"] = Locale.current.tag
         context["timezone"] = TimeZone.current.identifier
         lock.lock()
         let current = path
@@ -119,9 +118,9 @@ final class DeviceContextProvider: ContextProvider {
         return "desktop"
         #endif
     }
+}
 
-    private static func onMain<T>(_ work: () -> T) -> T {
-        if Thread.isMainThread { return work() }
-        return DispatchQueue.main.sync(execute: work)
-    }
+extension Locale {
+    /// Such as `es-MX`, without what the person changed in the settings: `es_MX@calendar=buddhist`.
+    var tag: String { identifier.prefix { $0 != "@" }.replacingOccurrences(of: "_", with: "-") }
 }

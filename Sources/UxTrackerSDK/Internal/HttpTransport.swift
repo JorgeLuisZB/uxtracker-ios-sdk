@@ -16,7 +16,7 @@ protocol HttpTransport {
     func post(url: URL, headers: [String: String], json: String) throws -> HttpResponse
 }
 
-/// URLSession with gzip bodies (§2). Called only from the upload queue, so blocking it is fine.
+/// URLSession with gzip bodies. Called only from the upload queue, so blocking it is fine.
 final class URLSessionTransport: NSObject, HttpTransport, URLSessionTaskDelegate {
 
     private let configuration: URLSessionConfiguration
@@ -48,7 +48,7 @@ final class URLSessionTransport: NSObject, HttpTransport, URLSessionTaskDelegate
             return try send(request)
         } catch let error as URLError where error.code == .networkConnectionLost {
             // A kept-alive connection the server had already closed. Retrying once is safe: the server
-            // deduplicates events by event_id (§5.2).
+            // deduplicates events by event_id.
             return try send(request)
         }
     }
@@ -69,7 +69,7 @@ final class URLSessionTransport: NSObject, HttpTransport, URLSessionTaskDelegate
         return try result.get()
     }
 
-    /// Never follow a redirect to another host (§2.3): report the 3xx instead.
+    /// Never follow a redirect to another host: report the 3xx instead.
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
