@@ -11,7 +11,7 @@ final class TrackerCore {
     static let maxGroupTypes = 5
     static let activityPersistIntervalMillis: Int64 = 5_000
 
-    private let config: UxTrackerConfig
+    private let config: CluphyConfig
     private let state: TrackerState
     private let queue: EventQueue
     private let uploader: Uploader
@@ -35,7 +35,7 @@ final class TrackerCore {
     /// Nil while nothing has been stored.
     private var currentDistinctId: String?
 
-    init(config: UxTrackerConfig, state: TrackerState, queue: EventQueue, uploader: Uploader,
+    init(config: CluphyConfig, state: TrackerState, queue: EventQueue, uploader: Uploader,
          contextProvider: ContextProvider, stateRunner: TaskRunner, uploadRunner: TaskRunner, logger: Logger) {
         self.config = config
         self.state = state

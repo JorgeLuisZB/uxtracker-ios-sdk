@@ -53,7 +53,7 @@ final class SQLiteEventQueue: EventQueue {
     static func defaultDirectory() -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return base.appendingPathComponent("uxtracker", isDirectory: true)
+        return base.appendingPathComponent("cluphy", isDirectory: true)
     }
 
     func add(_ json: String) {

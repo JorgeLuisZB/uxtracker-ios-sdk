@@ -53,7 +53,7 @@ final class DeviceContextProvider: ContextProvider {
             self.path = path
             self.lock.unlock()
         }
-        monitor.start(queue: DispatchQueue(label: "com.wzagroup.uxtracker.network", qos: .utility))
+        monitor.start(queue: DispatchQueue(label: "com.wzagroup.cluphy.network", qos: .utility))
     }
 
     deinit {

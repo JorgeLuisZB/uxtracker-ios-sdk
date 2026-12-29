@@ -1,6 +1,6 @@
 import Compression
 import XCTest
-@testable import UxTrackerSDK
+@testable import CluphySDK
 
 final class PlatformTests: XCTestCase {
 
@@ -24,7 +24,7 @@ final class PlatformTests: XCTestCase {
     }
 
     func testUserDefaultsStoreRoundTrips() {
-        let defaults = UserDefaults(suiteName: "uxtracker-tests-\(UUID().uuidString)")!
+        let defaults = UserDefaults(suiteName: "cluphy-tests-\(UUID().uuidString)")!
         let store = UserDefaultsStore(defaults: defaults)
         store.set("k", "v")
         store.set("n", Int64(42))
@@ -57,11 +57,11 @@ final class PlatformTests: XCTestCase {
     }
 
     func testDeviceContextMatchesTheProtocol() {
-        let provider = DeviceContextProvider(library: LibraryInfo(name: "uxtracker-flutter", version: "1.0.0", core: "uxtracker-ios/1.0.0"))
+        let provider = DeviceContextProvider(library: LibraryInfo(name: "cluphy-flutter", version: "1.0.0", core: "cluphy-ios/1.0.0"))
         let context = provider.context()
         let library = context["library"] as? [String: Any]
-        XCTAssertEqual(library?["name"] as? String, "uxtracker-flutter")
-        XCTAssertEqual(library?["core"] as? String, "uxtracker-ios/1.0.0")
+        XCTAssertEqual(library?["name"] as? String, "cluphy-flutter")
+        XCTAssertEqual(library?["core"] as? String, "cluphy-ios/1.0.0")
         XCTAssertTrue(["iOS", "iPadOS"].contains((context["os"] as? [String: Any])?["name"] as? String ?? ""))
         XCTAssertEqual((context["device"] as? [String: Any])?["manufacturer"] as? String, "Apple")
         XCTAssertFalse(((context["device"] as? [String: Any])?["model"] as? String ?? "").isEmpty)
@@ -73,11 +73,11 @@ final class PlatformTests: XCTestCase {
         let started = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             // Opted out, so the test stores and sends nothing.
-            UxTracker.initialize(config: UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", optOutByDefault: true))
+            Cluphy.initialize(config: CluphyConfig(writeKey: "clu_pk_test_mx_key", serverUrl: "https://ingest.test", optOutByDefault: true))
             started.signal()
         }
         // This is the main thread, and it is busy.
         XCTAssertEqual(started.wait(timeout: .now() + 5), .success)
-        UxTracker.track("While starting")
+        Cluphy.track("While starting")
     }
 }

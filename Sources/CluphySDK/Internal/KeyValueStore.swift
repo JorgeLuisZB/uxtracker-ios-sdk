@@ -9,7 +9,7 @@ protocol KeyValueStore: AnyObject {
 
 final class UserDefaultsStore: KeyValueStore {
     private let defaults: UserDefaults
-    private let prefix = "uxtracker."
+    private let prefix = "cluphy."
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults

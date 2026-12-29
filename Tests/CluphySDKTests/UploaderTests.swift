@@ -1,5 +1,5 @@
 import XCTest
-@testable import UxTrackerSDK
+@testable import CluphySDK
 
 final class UploaderTests: XCTestCase {
     private let clock = FakeClock()
@@ -9,8 +9,8 @@ final class UploaderTests: XCTestCase {
     private let context = FakeContextProvider()
     private let logger = RecordingLogger()
     private lazy var uploader = Uploader(
-        batchURL: URL(string: "https://ingest.test/v1/batch")!, writeKey: "uxt_pk_test_mx_key",
-        library: LibraryInfo(name: "uxtracker-flutter", version: "1.0.0", core: "uxtracker-ios/1.0.0"),
+        batchURL: URL(string: "https://ingest.test/v1/batch")!, writeKey: "clu_pk_test_mx_key",
+        library: LibraryInfo(name: "cluphy-flutter", version: "1.0.0", core: "cluphy-ios/1.0.0"),
         queue: queue, transport: transport, contextProvider: context, clock: clock, runner: runner, logger: logger,
         random: { 0.5 })
 
@@ -27,8 +27,8 @@ final class UploaderTests: XCTestCase {
         XCTAssertEqual(transport.requests.indices.map { transport.events($0).count }, [100, 100, 30])
         XCTAssertEqual(queue.count(), 0)
         let request = transport.requests[0]
-        XCTAssertEqual(request.headers["X-UxTracker-Key"], "uxt_pk_test_mx_key")
-        XCTAssertEqual(request.headers["X-UxTracker-Library"], "uxtracker-flutter/1.0.0")
+        XCTAssertEqual(request.headers["X-Cluphy-Key"], "clu_pk_test_mx_key")
+        XCTAssertEqual(request.headers["X-Cluphy-Library"], "cluphy-flutter/1.0.0")
         XCTAssertTrue((request.body["sent_at"] as? String)?.hasSuffix("Z") == true)
     }
 
@@ -114,7 +114,7 @@ final class UploaderTests: XCTestCase {
         XCTAssertTrue(logger.warnings.last?.contains("invalid_name") == true)
     }
 
-    func testAnswersThatAreNotFromUxTrackerKeepTheEvents() {
+    func testAnswersThatAreNotFromCluphyKeepTheEvents() {
         let page = "<html><body>Sign in to the Wi-Fi</body></html>"
         let answers: [(status: Int, body: String?)] = [
             (200, page), (200, nil), (200, ""), (200, "{}"), (200, "[]"), (200, "{\"accepted\":\"yes\"}"),

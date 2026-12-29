@@ -3,21 +3,21 @@ import Foundation
 import UIKit
 #endif
 
-/// UxTracker iOS SDK. Initialize once, early in the app's launch:
+/// Cluphy iOS SDK. Initialize once, early in the app's launch:
 ///
 /// ```swift
-/// UxTracker.initialize(config: UxTrackerConfig(writeKey: writeKey, serverUrl: serverUrl))
-/// UxTracker.track("Order completed", properties: ["total": 598.0])
+/// Cluphy.initialize(config: CluphyConfig(writeKey: writeKey, serverUrl: serverUrl))
+/// Cluphy.track("Order completed", properties: ["total": 598.0])
 /// ```
 ///
 /// Every method returns immediately and never throws. Calls made before `initialize` are kept (up to 1,000)
 /// and applied once it runs.
-public enum UxTracker {
+public enum Cluphy {
 
     /// The SDK version sent in `context.library`.
-    public static let version = "1.0.0-beta.2"
+    public static let version = "1.0.0-beta.3"
 
-    private static let libraryName = "uxtracker-ios"
+    private static let libraryName = "cluphy-ios"
     private static let maxPendingCalls = 1_000
     private static let lock = NSLock()
     private static var core: TrackerCore?
@@ -31,7 +31,7 @@ public enum UxTracker {
     ///
     /// Call it on the main thread, because it reads the application state. From another one it starts a moment later,
     /// and `distinctId` is nil until then.
-    public static func initialize(config: UxTrackerConfig) {
+    public static func initialize(config: CluphyConfig) {
         guard Thread.isMainThread else {
             // Without waiting for the main thread, which may be waiting for this one.
             DispatchQueue.main.async { initialize(config: config) }
@@ -39,21 +39,21 @@ public enum UxTracker {
         }
         let logger = OSLogger(debug: config.debug)
         if let problem = config.problem {
-            logger.error("UxTracker not started: \(problem)")
+            logger.error("Cluphy not started: \(problem)")
             return
         }
         lock.lock()
         defer { lock.unlock() }
         guard core == nil else {
-            logger.warn("UxTracker.initialize called more than once; ignoring")
+            logger.warn("Cluphy.initialize called more than once; ignoring")
             return
         }
 
         let library = wrapper.map { LibraryInfo(name: $0.name, version: $0.version, core: "\(libraryName)/\(version)") }
             ?? LibraryInfo(name: libraryName, version: version, core: nil)
         let contextProvider = DeviceContextProvider(library: library)
-        let stateRunner = QueueTaskRunner(label: "com.wzagroup.uxtracker.state")
-        let uploadRunner = QueueTaskRunner(label: "com.wzagroup.uxtracker.upload")
+        let stateRunner = QueueTaskRunner(label: "com.wzagroup.cluphy.state")
+        let uploadRunner = QueueTaskRunner(label: "com.wzagroup.cluphy.upload")
         let queue: EventQueue = SQLiteEventQueue(directory: SQLiteEventQueue.defaultDirectory(), logger: logger) ?? {
             logger.error("Using an in-memory queue: events won't survive the app being closed")
             return InMemoryEventQueue()

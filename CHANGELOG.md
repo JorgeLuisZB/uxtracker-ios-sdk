@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-beta.3
+
+- Breaking: UxTracker is now called Cluphy. The pod and the module are `CluphySDK`, and the types `Cluphy` and
+  `CluphyConfig`.
+- Create a new write key in the console: keys now start with `clu_pk_`.
+- What an earlier version left on the phone is not read, so each installation counts as new once.
+
 ## 1.0.0-beta.2
 
 - Events stay on the phone until UxTracker confirms them. Before, they were deleted when something else answered, like a

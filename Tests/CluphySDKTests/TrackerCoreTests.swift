@@ -1,5 +1,5 @@
 import XCTest
-@testable import UxTrackerSDK
+@testable import CluphySDK
 
 final class TrackerCoreTests: XCTestCase {
     private let clock = FakeClock()
@@ -19,17 +19,17 @@ final class TrackerCoreTests: XCTestCase {
         func runAll() { while !tasks.isEmpty { tasks.removeFirst()() } }
     }
 
-    private func core(_ config: UxTrackerConfig? = nil, stateRunner: TaskRunner? = nil) -> TrackerCore {
-        let config = config ?? UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: 100)
+    private func core(_ config: CluphyConfig? = nil, stateRunner: TaskRunner? = nil) -> TrackerCore {
+        let config = config ?? CluphyConfig(writeKey: "clu_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: 100)
         let uploader = Uploader(batchURL: URL(string: "https://ingest.test/v1/batch")!, writeKey: config.writeKey,
-                                library: LibraryInfo(name: "uxtracker-ios", version: "t", core: nil), queue: queue,
+                                library: LibraryInfo(name: "cluphy-ios", version: "t", core: nil), queue: queue,
                                 transport: transport, contextProvider: context, clock: clock, runner: runner, logger: logger)
         return TrackerCore(config: config, state: TrackerState(store: store), queue: queue, uploader: uploader,
                            contextProvider: context, stateRunner: stateRunner ?? runner, uploadRunner: runner, logger: logger)
     }
 
-    private func config(lifecycle: Bool = false, flushAt: Int = 100, maxQueue: Int = 10_000, sessionTimeout: Int = 1_800, optOutByDefault: Bool = false) -> UxTrackerConfig {
-        UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: flushAt, maxQueueSize: maxQueue,
+    private func config(lifecycle: Bool = false, flushAt: Int = 100, maxQueue: Int = 10_000, sessionTimeout: Int = 1_800, optOutByDefault: Bool = false) -> CluphyConfig {
+        CluphyConfig(writeKey: "clu_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: flushAt, maxQueueSize: maxQueue,
                         sessionTimeoutSeconds: sessionTimeout, trackAppLifecycle: lifecycle, optOutByDefault: optOutByDefault)
     }
 
