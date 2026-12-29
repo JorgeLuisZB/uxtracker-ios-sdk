@@ -85,8 +85,8 @@ tracking, and the UserDefaults API use (reason `CA92.1`). Include these in your 
 
 - Events are written to a SQLite queue in Application Support (excluded from backups) on a background queue and
   sent gzipped in batches of up to 100.
-- Sending happens every `flushIntervalSeconds`, when `flushAt` events are queued, and when the app goes to the
-  background (with a background task so the request can finish).
+- Sending happens when the app opens, every `flushIntervalSeconds`, when `flushAt` events are queued, and when the
+  app goes to the background (with a background task so the request can finish).
 - Server errors and network failures retry with exponential backoff (up to 5 minutes); `429` waits for
   `Retry-After`; an invalid key stops sending until the next launch without deleting events.
 - Events leave the queue only when Cluphy itself answers that it received or refused them. Any other answer, such

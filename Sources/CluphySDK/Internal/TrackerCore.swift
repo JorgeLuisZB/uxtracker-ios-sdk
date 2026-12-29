@@ -276,6 +276,7 @@ final class TrackerCore {
         if config.trackAppLifecycle {
             enqueueTrack(name: "$app_opened", properties: ["from_background": fromBackground], at: at)
         }
+        requestFlush()
     }
 
     // MARK: Sessions

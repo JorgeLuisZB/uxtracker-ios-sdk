@@ -34,6 +34,7 @@ final class TrackerCoreTests: XCTestCase {
     }
 
     private func queued() -> [[String: Any]] { queue.peek(limit: 1_000).compactMap { Json.object($0.json) } }
+    private func sentNames() -> [String] { transport.requests.indices.flatMap { transport.events($0) }.compactMap { $0["name"] as? String } }
     private func names() -> [String] { queued().map { ($0["type"] as? String) == "track" ? $0["name"] as! String : $0["type"] as! String } }
 
     func testFirstLaunchSendsInstalledAndOpened() {
@@ -327,8 +328,42 @@ final class TrackerCoreTests: XCTestCase {
         core.onBackground(at: clock.now)
 
         XCTAssertEqual(queue.count(), 0)
-        let sent = transport.requests.flatMap { request in (request.body["events"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String } }
-        XCTAssertEqual(sent, ["$app_installed", "$app_opened", "$app_backgrounded"])
+        XCTAssertEqual(sentNames(), ["$app_installed", "$app_opened", "$app_backgrounded"])
+    }
+
+    func testOpeningTheAppSends() {
+        context.online = true
+        let core = core(config(lifecycle: true))
+        core.start(appInForeground: false, at: clock.now)
+        core.onForeground(at: clock.now, fromBackground: false)
+        XCTAssertEqual(sentNames(), ["$app_installed", "$app_opened"])
+
+        core.onBackground(at: clock.now)
+        transport.requests.removeAll()
+        core.onForeground(at: clock.now, fromBackground: true)
+        XCTAssertEqual(sentNames(), ["$app_opened"])
+    }
+
+    func testAcceptingWhileTheAppIsOpenSends() {
+        context.online = true
+        let core = core(config(lifecycle: true, optOutByDefault: true))
+        core.start(appInForeground: true, at: clock.now)
+        XCTAssertEqual(transport.requests.count, 0)
+
+        core.optIn(at: clock.now)
+        XCTAssertEqual(sentNames(), ["$app_installed", "$app_opened"])
+    }
+
+    func testOpeningTheAppDoesNotSkipTheWaitAfterAnError() {
+        context.online = true
+        transport.respond(429, retryAfter: 60)
+        let core = core(config(lifecycle: true))
+        core.start(appInForeground: true, at: clock.now)
+        core.onForeground(at: clock.now, fromBackground: true)
+        XCTAssertEqual(transport.requests.count, 1)
+
+        runner.advance(60_000)
+        XCTAssertEqual(queue.count(), 0)
     }
 
     func testTheIdentityIsReadableAsSoonAsStartReturns() {
