@@ -1,5 +1,5 @@
 import Foundation
-@testable import UxTrackerSDK
+@testable import CluphySDK
 
 final class FakeClock: Clock {
     var now: Int64 = 1_758_000_000_000
@@ -52,7 +52,7 @@ final class FakeContextProvider: ContextProvider {
     }
 
     func context() -> [String: Any] {
-        ["library": ["name": "uxtracker-ios", "version": "test"], "os": ["name": "iOS", "version": "18.5"]]
+        ["library": ["name": "cluphy-ios", "version": "test"], "os": ["name": "iOS", "version": "18.5"]]
     }
     func appVersion() -> AppVersion { version }
     func isOnline() -> Bool { online }

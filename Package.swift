@@ -2,23 +2,23 @@
 import PackageDescription
 
 let package = Package(
-    name: "UxTrackerSDK",
+    name: "CluphySDK",
     platforms: [
         .iOS(.v13),
     ],
     products: [
-        .library(name: "UxTrackerSDK", targets: ["UxTrackerSDK"]),
+        .library(name: "CluphySDK", targets: ["CluphySDK"]),
     ],
     targets: [
         .target(
-            name: "UxTrackerSDK",
-            path: "Sources/UxTrackerSDK",
+            name: "CluphySDK",
+            path: "Sources/CluphySDK",
             resources: [.copy("PrivacyInfo.xcprivacy")]
         ),
         .testTarget(
-            name: "UxTrackerSDKTests",
-            dependencies: ["UxTrackerSDK"],
-            path: "Tests/UxTrackerSDKTests"
+            name: "CluphySDKTests",
+            dependencies: ["CluphySDK"],
+            path: "Tests/CluphySDKTests"
         ),
     ]
 )

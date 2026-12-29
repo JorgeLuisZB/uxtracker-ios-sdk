@@ -1,7 +1,7 @@
 import Foundation
 
 /// Sends the queue in FIFO batches and applies the rules for the answers and the retries.
-/// Events leave the queue only when UxTracker itself says so: any other answer keeps them for a later try.
+/// Events leave the queue only when Cluphy itself says so: any other answer keeps them for a later try.
 /// Runs only on the upload runner, one request at a time.
 final class Uploader {
     static let maxBatchEvents = 100
@@ -123,10 +123,10 @@ final class Uploader {
             backOff(now: now)
             return false
         default:
-            // A wrong serverUrl, or a proxy or a Wi-Fi sign-in page that answered instead of UxTracker.
+            // A wrong serverUrl, or a proxy or a Wi-Fi sign-in page that answered instead of Cluphy.
             // Only the first one is logged as an error, not every retry.
             if attempt == 0 {
-                logger.error("The answer (\(response.status)) isn't from UxTracker's ingestion endpoint. Check serverUrl: \(batchURL). Events are kept.")
+                logger.error("The answer (\(response.status)) isn't from Cluphy's ingestion endpoint. Check serverUrl: \(batchURL). Events are kept.")
             }
             backOff(now: now)
             return false
@@ -152,7 +152,7 @@ final class Uploader {
     }
 
     private func headers() -> [String: String] {
-        ["X-UxTracker-Key": writeKey, "X-UxTracker-Library": library.header]
+        ["X-Cluphy-Key": writeKey, "X-Cluphy-Library": library.header]
     }
 
     /// Exponential backoff with full jitter: random(0, min(300, 2^attempt)) seconds.

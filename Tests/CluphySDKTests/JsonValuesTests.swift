@@ -1,5 +1,5 @@
 import XCTest
-@testable import UxTrackerSDK
+@testable import CluphySDK
 
 final class JsonValuesTests: XCTestCase {
     private let logger = RecordingLogger()

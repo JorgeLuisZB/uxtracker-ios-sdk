@@ -42,7 +42,7 @@ final class LifecycleTracker {
         inForeground = false
         // Ask for time to finish sending before the app is suspended.
         var task = UIBackgroundTaskIdentifier.invalid
-        task = UIApplication.shared.beginBackgroundTask(withName: "UxTracker flush") {
+        task = UIApplication.shared.beginBackgroundTask(withName: "Cluphy flush") {
             UIApplication.shared.endBackgroundTask(task)
             task = .invalid
         }

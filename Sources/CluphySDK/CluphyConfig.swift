@@ -3,10 +3,10 @@ import Foundation
 /// SDK configuration.
 ///
 /// ```swift
-/// let config = UxTrackerConfig(writeKey: "uxt_pk_live_mx_…", serverUrl: "https://uxtracker.example.com/mx")
+/// let config = CluphyConfig(writeKey: "clu_pk_live_mx_…", serverUrl: "https://cluphy.example.com/mx")
 /// ```
-public struct UxTrackerConfig {
-    /// Project write key (`uxt_pk_…`). Public by design: it can only send data.
+public struct CluphyConfig {
+    /// Project write key (`clu_pk_…`). Public by design: it can only send data.
     public let writeKey: String
     /// Address of the project's region. `https://` is required unless `debug` is on.
     public let serverUrl: String
@@ -20,9 +20,9 @@ public struct UxTrackerConfig {
     public let sessionTimeoutSeconds: Int
     /// Sends `$app_installed`, `$app_updated`, `$app_opened` and `$app_backgrounded` automatically.
     public let trackAppLifecycle: Bool
-    /// Stores and sends nothing until `UxTracker.optIn()` is called, for apps that ask for consent first.
+    /// Stores and sends nothing until `Cluphy.optIn()` is called, for apps that ask for consent first.
     public let optOutByDefault: Bool
-    /// Verbose logging (subsystem `com.wzagroup.uxtracker`), and allows `http://` servers for local development.
+    /// Verbose logging (subsystem `com.wzagroup.cluphy`), and allows `http://` servers for local development.
     public let debug: Bool
 
     public init(
@@ -51,7 +51,7 @@ public struct UxTrackerConfig {
 
     /// Why the SDK can't run with this configuration, or nil when it can.
     var problem: String? {
-        if !writeKey.hasPrefix("uxt_pk_") { return "writeKey must be a project write key (uxt_pk_…)" }
+        if !writeKey.hasPrefix("clu_pk_") { return "writeKey must be a project write key (clu_pk_…)" }
         if !serverUrl.hasPrefix("https://") && !(debug && serverUrl.hasPrefix("http://")) {
             return "serverUrl must start with https:// (http:// is only allowed with debug: true)"
         }

@@ -1,5 +1,5 @@
 import XCTest
-@testable import UxTrackerSDK
+@testable import CluphySDK
 
 final class TrackerCoreTests: XCTestCase {
     private let clock = FakeClock()
@@ -19,21 +19,22 @@ final class TrackerCoreTests: XCTestCase {
         func runAll() { while !tasks.isEmpty { tasks.removeFirst()() } }
     }
 
-    private func core(_ config: UxTrackerConfig? = nil, stateRunner: TaskRunner? = nil) -> TrackerCore {
-        let config = config ?? UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: 100)
+    private func core(_ config: CluphyConfig? = nil, stateRunner: TaskRunner? = nil) -> TrackerCore {
+        let config = config ?? CluphyConfig(writeKey: "clu_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: 100)
         let uploader = Uploader(batchURL: URL(string: "https://ingest.test/v1/batch")!, writeKey: config.writeKey,
-                                library: LibraryInfo(name: "uxtracker-ios", version: "t", core: nil), queue: queue,
+                                library: LibraryInfo(name: "cluphy-ios", version: "t", core: nil), queue: queue,
                                 transport: transport, contextProvider: context, clock: clock, runner: runner, logger: logger)
         return TrackerCore(config: config, state: TrackerState(store: store), queue: queue, uploader: uploader,
                            contextProvider: context, stateRunner: stateRunner ?? runner, uploadRunner: runner, logger: logger)
     }
 
-    private func config(lifecycle: Bool = false, flushAt: Int = 100, maxQueue: Int = 10_000, sessionTimeout: Int = 1_800, optOutByDefault: Bool = false) -> UxTrackerConfig {
-        UxTrackerConfig(writeKey: "uxt_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: flushAt, maxQueueSize: maxQueue,
+    private func config(lifecycle: Bool = false, flushAt: Int = 100, maxQueue: Int = 10_000, sessionTimeout: Int = 1_800, optOutByDefault: Bool = false) -> CluphyConfig {
+        CluphyConfig(writeKey: "clu_pk_test_mx_key", serverUrl: "https://ingest.test", flushAt: flushAt, maxQueueSize: maxQueue,
                         sessionTimeoutSeconds: sessionTimeout, trackAppLifecycle: lifecycle, optOutByDefault: optOutByDefault)
     }
 
     private func queued() -> [[String: Any]] { queue.peek(limit: 1_000).compactMap { Json.object($0.json) } }
+    private func sentNames() -> [String] { transport.requests.indices.flatMap { transport.events($0) }.compactMap { $0["name"] as? String } }
     private func names() -> [String] { queued().map { ($0["type"] as? String) == "track" ? $0["name"] as! String : $0["type"] as! String } }
 
     func testFirstLaunchSendsInstalledAndOpened() {
@@ -327,8 +328,42 @@ final class TrackerCoreTests: XCTestCase {
         core.onBackground(at: clock.now)
 
         XCTAssertEqual(queue.count(), 0)
-        let sent = transport.requests.flatMap { request in (request.body["events"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String } }
-        XCTAssertEqual(sent, ["$app_installed", "$app_opened", "$app_backgrounded"])
+        XCTAssertEqual(sentNames(), ["$app_installed", "$app_opened", "$app_backgrounded"])
+    }
+
+    func testOpeningTheAppSends() {
+        context.online = true
+        let core = core(config(lifecycle: true))
+        core.start(appInForeground: false, at: clock.now)
+        core.onForeground(at: clock.now, fromBackground: false)
+        XCTAssertEqual(sentNames(), ["$app_installed", "$app_opened"])
+
+        core.onBackground(at: clock.now)
+        transport.requests.removeAll()
+        core.onForeground(at: clock.now, fromBackground: true)
+        XCTAssertEqual(sentNames(), ["$app_opened"])
+    }
+
+    func testAcceptingWhileTheAppIsOpenSends() {
+        context.online = true
+        let core = core(config(lifecycle: true, optOutByDefault: true))
+        core.start(appInForeground: true, at: clock.now)
+        XCTAssertEqual(transport.requests.count, 0)
+
+        core.optIn(at: clock.now)
+        XCTAssertEqual(sentNames(), ["$app_installed", "$app_opened"])
+    }
+
+    func testOpeningTheAppDoesNotSkipTheWaitAfterAnError() {
+        context.online = true
+        transport.respond(429, retryAfter: 60)
+        let core = core(config(lifecycle: true))
+        core.start(appInForeground: true, at: clock.now)
+        core.onForeground(at: clock.now, fromBackground: true)
+        XCTAssertEqual(transport.requests.count, 1)
+
+        runner.advance(60_000)
+        XCTAssertEqual(queue.count(), 0)
     }
 
     func testTheIdentityIsReadableAsSoonAsStartReturns() {

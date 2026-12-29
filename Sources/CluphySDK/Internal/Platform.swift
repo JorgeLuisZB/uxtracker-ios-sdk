@@ -16,7 +16,7 @@ protocol Logger: AnyObject {
 }
 
 final class OSLogger: Logger {
-    private let log = OSLog(subsystem: "com.wzagroup.uxtracker", category: "UxTracker")
+    private let log = OSLog(subsystem: "com.wzagroup.cluphy", category: "Cluphy")
     private let debugEnabled: Bool
 
     init(debug: Bool) {

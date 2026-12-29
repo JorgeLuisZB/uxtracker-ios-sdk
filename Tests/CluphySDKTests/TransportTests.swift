@@ -1,5 +1,5 @@
 import XCTest
-@testable import UxTrackerSDK
+@testable import CluphySDK
 
 /// Captures requests and replies with a canned response.
 final class StubProtocol: URLProtocol {
@@ -56,12 +56,12 @@ final class TransportTests: XCTestCase {
         StubProtocol.body = Data("{\"accepted\":1,\"rejected\":[]}".utf8)
 
         let response = try transport().post(url: URL(string: "https://ingest.test/v1/batch")!,
-                                             headers: ["X-UxTracker-Key": "uxt_pk_test_mx_k"], json: "{\"events\":[]}")
+                                             headers: ["X-Cluphy-Key": "clu_pk_test_mx_k"], json: "{\"events\":[]}")
 
         let request = try XCTUnwrap(StubProtocol.lastRequest)
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Encoding"), "gzip")
-        XCTAssertEqual(request.value(forHTTPHeaderField: "X-UxTracker-Key"), "uxt_pk_test_mx_k")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "X-Cluphy-Key"), "clu_pk_test_mx_k")
         XCTAssertEqual(Array(try XCTUnwrap(StubProtocol.lastBody).prefix(2)), [0x1f, 0x8b])
         XCTAssertEqual(response.status, 200)
         XCTAssertEqual(response.body, "{\"accepted\":1,\"rejected\":[]}")
